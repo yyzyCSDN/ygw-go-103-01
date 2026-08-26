@@ -161,6 +161,12 @@ func (c *CIP) failStep(unit string, stepName string, cause error) {
 func (c *CIP) RunStep(ctx context.Context, unit string, step Step, timeout time.Duration) error {
 	state := c.Unit(unit)
 	c.mu.Lock()
+	// 同一段清洗只执行一次：已执行或正在执行时，抖动/重复信号不再触发阀门与泵动作。
+	// 失败的段允许重试，故 StepFailed 不在此拦截。
+	if state.Executed[step.Name] || state.StepStates[step.Name] == StepRunning || state.StepStates[step.Name] == StepCompleted {
+		c.mu.Unlock()
+		return nil
+	}
 	state.StepStates[step.Name] = StepRunning
 	c.mu.Unlock()
 

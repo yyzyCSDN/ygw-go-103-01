@@ -150,6 +150,14 @@ func (f *Flow) Advance(ctx context.Context, id string) error {
 	}
 	recipe := cip.RecipeFor(b.RecipeName, b.Tank)
 	for _, step := range recipe.Steps {
+		b.mu.RLock()
+		executed := b.Executed[step.Name]
+		b.mu.RUnlock()
+		// 同一段清洗只执行一次：已完成的段直接跳过，推进到下一个未完成段。
+		// 重复的完成信号（抖动）不会再次触发该段的阀门与泵动作。
+		if executed {
+			continue
+		}
 		b.mu.Lock()
 		b.State = StateRunning
 		b.mu.Unlock()
