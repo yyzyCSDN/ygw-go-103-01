@@ -218,14 +218,36 @@ func (f *Flow) Sterilize(ctx context.Context, id string, target float64, timeout
 	return nil
 }
 
+// CanUnload reports whether the unload gate would release batch id, without
+// mutating any state. It is the non-destructive counterpart to Unload and is
+// safe to call from read paths (e.g. status polling).
+func (f *Flow) CanUnload(id string) error {
+	b, ok := f.Registry.Get(id)
+	if !ok {
+		return ErrBatchNotFound
+	}
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	if !b.Sterile {
+		return ErrNotSterile
+	}
+	return nil
+}
+
 func (f *Flow) Unload(id string) error {
 	b, ok := f.Registry.Get(id)
 	if !ok {
 		return ErrBatchNotFound
 	}
 	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !b.Sterile {
+		return ErrNotSterile
+	}
 	b.State = StateIdle
-	b.mu.Unlock()
+	// 出罐即开罐，无菌状态不再成立；复位后下一周期必须重新灭菌才能再次出罐，
+	// 避免一次灭菌成功后同罐后续批次绕过门禁。
+	b.Sterile = false
 	return nil
 }
 
