@@ -159,7 +159,13 @@ func (f *Flow) Advance(ctx context.Context, id string) error {
 		b.mu.Lock()
 		b.State = StateRunning
 		b.mu.Unlock()
-		_ = f.CIP.RunStep(ctx, b.Tank, step, f.Cfg.StepTimeout)
+		if err := f.CIP.RunStep(ctx, b.Tank, step, f.Cfg.StepTimeout); err != nil {
+			b.mu.Lock()
+			b.State = StatePaused
+			b.mu.Unlock()
+			f.Registry.UpdateSteps(id, map[string]string{step.Name: cip.StepFailed})
+			return err
+		}
 		f.markStepDone(b, step.Name)
 		f.Registry.UpdateSteps(id, map[string]string{step.Name: cip.StepCompleted})
 		return nil

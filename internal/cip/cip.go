@@ -130,14 +130,21 @@ func (c *CIP) switchValve(step Step) error {
 		}
 		defer c.Interlock.Release(step.ValveID)
 	}
-	err := c.Valves.Switch(step.ValveID, target)
+	if err := c.Valves.Switch(step.ValveID, target); err != nil {
+		c.Journal.Record(valve.Action{
+			ValveID: step.ValveID,
+			Target:  target,
+			OK:      false,
+			At:      time.Now(),
+		})
+		return fmt.Errorf("cip valve switch failed: %w", err)
+	}
 	c.Journal.Record(valve.Action{
 		ValveID: step.ValveID,
 		Target:  target,
 		OK:      true,
 		At:      time.Now(),
 	})
-	_ = err
 	return nil
 }
 
