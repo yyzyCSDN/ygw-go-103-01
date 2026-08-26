@@ -43,14 +43,12 @@ type Registry struct {
 	mu      sync.RWMutex
 	batches map[string]*Batch
 	states  map[string]map[string]string
-	shared  map[string]string
 }
 
 func NewRegistry() *Registry {
 	return &Registry{
 		batches: make(map[string]*Batch),
 		states:  make(map[string]map[string]string),
-		shared:  make(map[string]string),
 	}
 }
 
@@ -58,7 +56,11 @@ func (r *Registry) Register(b *Batch) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.batches[b.ID] = b
-	r.states[b.ID] = r.shared
+	// Each batch/tank gets its own independent step-state map so concurrent
+	// cleaning goroutines never overwrite each other's records.
+	if r.states[b.ID] == nil {
+		r.states[b.ID] = make(map[string]string)
+	}
 }
 
 func (r *Registry) Get(id string) (*Batch, bool) {
@@ -69,8 +71,15 @@ func (r *Registry) Get(id string) (*Batch, bool) {
 }
 
 func (r *Registry) UpdateSteps(id string, updates map[string]string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	states, ok := r.states[id]
+	if !ok {
+		states = make(map[string]string)
+		r.states[id] = states
+	}
 	for key, value := range updates {
-		r.shared[key] = value
+		states[key] = value
 	}
 }
 
@@ -79,8 +88,9 @@ func (r *Registry) Snapshot() map[string]map[string]string {
 	defer r.mu.RUnlock()
 	out := make(map[string]map[string]string, len(r.batches))
 	for id := range r.batches {
-		copied := make(map[string]string, len(r.shared))
-		for key, value := range r.shared {
+		states := r.states[id]
+		copied := make(map[string]string, len(states))
+		for key, value := range states {
 			copied[key] = value
 		}
 		out[id] = copied
