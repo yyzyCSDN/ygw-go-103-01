@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>PharmaCIPSIP 控制台</title>
+<style>
+body { font-family: "Microsoft YaHei", sans-serif; margin: 24px; background: #f4f6f8; color: #222; }
+h1 { font-size: 20px; }
+.card { background: #fff; border: 1px solid #d9dee4; border-radius: 8px; padding: 16px; margin-bottom: 16px; }
+.grid { display: flex; gap: 16px; flex-wrap: wrap; }
+.tank { flex: 1 1 300px; }
+.badge { display: inline-block; padding: 2px 10px; border-radius: 10px; font-size: 12px; }
+.running { background: #fff3cd; color: #7a5b00; }
+.completed { background: #d4edda; color: #155724; }
+.idle { background: #e2e3e5; color: #383d41; }
+.paused { background: #f8d7da; color: #721c24; }
+button { margin: 4px 6px 4px 0; padding: 6px 12px; border: 1px solid #b9c2cc; border-radius: 6px; background: #f8fafc; cursor: pointer; }
+button:hover { background: #e9eef3; }
+#events { max-height: 220px; overflow-y: auto; font-size: 12px; line-height: 1.6; }
+#events div { border-bottom: 1px dotted #e3e7ec; }
+</style>
+</head>
+<body>
+<h1>制药洁净车间 CIP/SIP 控制台</h1>
+<div class="card grid" id="tanks"></div>
+<div class="card">
+  <h3>阀门与告警</h3>
+  <div id="valves"></div>
+  <div id="alarms"></div>
+</div>
+<div class="card">
+  <h3>实时事件</h3>
+  <div id="events"></div>
+</div>
+<script>
+const stateClass = s => ({running:"running", completed:"completed", idle:"idle", paused:"paused"}[s] || "idle");
+
+async function refresh() {
+  try {
+    const res = await fetch("/api/status");
+    const data = await res.json();
+    const tanks = document.getElementById("tanks");
+    tanks.innerHTML = "";
+    for (const b of data.batches || []) {
+      const div = document.createElement("div");
+      div.className = "tank";
+      div.innerHTML = `<strong>${b.id}</strong> ${b.tank}
+        <span class="badge ${stateClass(b.state)}">${b.state}</span>
+        <span>灭菌: ${b.sterile ? "是" : "否"}</span>
+        <div>
+          <button onclick="advance('${b.id}')">推进清洗</button>
+          <button onclick="sterilize('${b.id}')">执行灭菌</button>
+          <button onclick="local('${b.id}', true)">就地取样</button>
+          <button onclick="local('${b.id}', false)">结束取样</button>
+          <button onclick="unload('${b.id}')">出罐放行</button>
+        </div>
+        <div id="steps-${b.id}"></div>`;
+      tanks.appendChild(div);
+      const steps = document.getElementById("steps-" + b.id);
+      steps.textContent = JSON.stringify(b.step_states || {});
+    }
+    const valves = document.getElementById("valves");
+    valves.textContent = JSON.stringify(data.valves || {});
+    const alarms = document.getElementById("alarms");
+    alarms.textContent = JSON.stringify(data.alarms || []);
+  } catch (e) {
+    document.getElementById("events").innerHTML += `<div>status error: ${e}</div>`;
+  }
+}
+
+async function post(path, body) {
+  const res = await fetch(path, {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify(body || {}),
+  });
+  return res.json();
+}
+
+async function advance(id) { await post("/api/batch/advance", {id}); refresh(); }
+async function sterilize(id) { await post("/api/sip/sterilize", {id, target: 121}); refresh(); }
+async function local(id, active) { await post("/api/batch/local", {id, active}); refresh(); }
+async function unload(id) { await post("/api/batch/unload", {id}); refresh(); }
+
+function stream() {
+  const source = new EventSource("/ws/console");
+  source.onmessage = ev => {
+    const box = document.getElementById("events");
+    box.innerHTML += `<div>${ev.data}</div>`;
+    box.scrollTop = box.scrollHeight;
+    refresh();
+  };
+}
+
+refresh();
+stream();
+setInterval(refresh, 5000);
+</script>
+</body>
+</html>
